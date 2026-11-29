@@ -1,6 +1,7 @@
 """Accessibility-tree perception and element actions — the primary eyes/hands path."""
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from ApplicationServices import (
@@ -133,14 +134,34 @@ def _str_attr(el, attr) -> str:
     return str(v).strip()
 
 
-def _children(el) -> list:
+def _children(el, *, prioritize_windows: bool = False) -> list:
     kids = _copy(el, kAXChildrenAttribute)
     if kids is None:
         return []
     try:
-        return list(kids)
+        kids = list(kids)
     except TypeError:
         return []
+    if prioritize_windows and len(kids) > 1:
+        # Real UI (buttons, transport controls, fields) lives in windows;
+        # AXMenuBar's first item is the shared system Apple menu, and a
+        # busy app's own menus (Recent Items, track/subtitle lists, …)
+        # can be hundreds of nodes. Walked depth-first in raw AXChildren
+        # order (menu bar first, as macOS returns it), that alone can
+        # exhaust max_nodes before a single window is ever visited —
+        # measured on VLC: 400-node budget, 379 AXMenuItems, 0 windows
+        # reached. Windows first means the interactive-only fast pass in
+        # find() actually sees real controls instead of always falling
+        # through to the expensive full-tree rescan.
+        def _rank(c) -> int:
+            role = _str_attr(c, kAXRoleAttribute)
+            if role == "AXWindow":
+                return 0
+            if role == "AXMenuBar":
+                return 2
+            return 1
+        kids = sorted(kids, key=_rank)
+    return kids
 
 
 def app_element(name_or_pid: str | int | None = None):
@@ -189,16 +210,27 @@ def walk(
     max_depth: int = 12,
     max_nodes: int = 400,
     interactive_only: bool = False,
+    include_menubar: bool = False,
     path: str = "0",
     depth: int = 0,
     out: list | None = None,
 ) -> list[dict[str, Any]]:
-    """Depth-first collect of nodes."""
+    """Depth-first collect of nodes.
+
+    ``include_menubar=False`` (default) skips descending into AXMenuBar.
+    Menu bars often hold hundreds of system items (Writing Tools, Recent
+    Items, …) that burn the whole ``max_nodes`` budget before any window
+    content is seen — especially Canva/Electron. Pass ``include_menubar=True``
+    when you actually need menu items (File → Save, app menus).
+    """
     if out is None:
         out = []
     if depth > max_depth or len(out) >= max_nodes:
         return out
     role = _str_attr(el, kAXRoleAttribute)
+    # Skip menubar subtrees entirely unless explicitly requested
+    if role == "AXMenuBar" and not include_menubar:
+        return out
     node = _node_dict(el, path, depth)
     keep = True
     if interactive_only and role and role not in _INTERACTIVE:
@@ -219,7 +251,8 @@ def walk(
         # Prefer nodes with a label or interactive role
         if (node["label"] or role in _INTERACTIVE or depth <= 1):
             out.append(node)
-    for i, child in enumerate(_children(el)):
+    kids = _children(el, prioritize_windows=(role == "AXApplication"))
+    for i, child in enumerate(kids):
         if len(out) >= max_nodes:
             break
         walk(
@@ -227,11 +260,53 @@ def walk(
             max_depth=max_depth,
             max_nodes=max_nodes,
             interactive_only=interactive_only,
+            include_menubar=include_menubar,
             path=f"{path}.{i}",
             depth=depth + 1,
             out=out,
         )
     return out
+
+
+# Short-lived cache of raw walk() output, keyed by what actually changes
+# the result: which app, and how the walk was shaped. A single agent step
+# (e.g. ensure_media_playing, or find() falling through to a rescan) can
+# trigger several full-tree walks within milliseconds of each other against
+# an app whose UI hasn't moved; walking the live AX tree is the genuinely
+# slow part (tens of ms of cross-process calls), not the tiny dict-copy
+# below. 150ms is short enough that it never masks a real UI change (every
+# helper's own settle waits are >= that) but long enough to collapse the
+# back-to-back re-queries that were costing 3-4 walks for one action.
+_WALK_CACHE_TTL = 0.15
+_walk_cache: dict[tuple, tuple[float, list[dict[str, Any]]]] = {}
+
+
+def _cached_walk(
+    root,
+    pid,
+    *,
+    max_depth: int,
+    max_nodes: int,
+    interactive_only: bool,
+    include_menubar: bool = False,
+) -> list[dict[str, Any]]:
+    key = (pid, max_depth, max_nodes, interactive_only, include_menubar)
+    now = time.monotonic()
+    hit = _walk_cache.get(key)
+    if hit is not None and (now - hit[0]) < _WALK_CACHE_TTL:
+        return hit[1]
+    nodes = walk(
+        root,
+        max_depth=max_depth,
+        max_nodes=max_nodes,
+        interactive_only=interactive_only,
+        include_menubar=include_menubar,
+    )
+    # Stamp with the time the walk *finished*, not started — the walk
+    # itself can take 100-300ms on a busy app, and a start-time stamp
+    # would burn most of the TTL before the entry is even usable.
+    _walk_cache[key] = (time.monotonic(), nodes)
+    return nodes
 
 
 def ax_snapshot(
@@ -241,15 +316,23 @@ def ax_snapshot(
     max_nodes: int = 300,
     interactive_only: bool = True,
     include_el: bool = False,
+    include_menubar: bool = False,
 ) -> list[dict[str, Any]]:
-    """Compact AX node list for the app (default: frontmost)."""
+    """Compact AX node list for the app (default: frontmost).
+
+    Menubar is skipped by default so the node budget goes to real window
+    content. Pass ``include_menubar=True`` when targeting menu items.
+    """
     root, pid = app_element(app)
-    nodes = walk(
-        root,
-        max_depth=max_depth,
-        max_nodes=max_nodes,
-        interactive_only=interactive_only,
+    cached = _cached_walk(
+        root, pid,
+        max_depth=max_depth, max_nodes=max_nodes, interactive_only=interactive_only,
+        include_menubar=include_menubar,
     )
+    # Copy each node dict — callers below (and ax_snapshot's own callers)
+    # mutate/strip keys (e.g. popping "_el"); the cache must stay pristine
+    # or a later include_el=True caller would silently get stripped nodes.
+    nodes = [dict(n) for n in cached]
     # Also pull windows explicitly so titles show up early
     wins = _copy(root, kAXWindowsAttribute) or []
     try:
@@ -285,10 +368,15 @@ def find(
     *,
     role: str | None = None,
     max_results: int = 10,
+    include_el: bool = False,
 ) -> list[dict[str, Any]]:
     """Find nodes whose title/value/description contains text (case-insensitive).
 
     Uses a smaller interactive-first pass, then expands only if needed.
+
+    By default strips the internal ``_el`` (AXUIElementRef) so results are
+    JSON-serializable — same contract as ``ax_snapshot``. Pass
+    ``include_el=True`` only when a local press/set-value path needs the ref.
     """
     q = text.strip().lower()
     if not q:
@@ -336,10 +424,28 @@ def find(
             score += 15
         elif n.get("role") in _INTERACTIVE:
             score += 5
+        # Transport words (Play/Pause/Next/Previous) appear many times in
+        # list rows. Prefer the lowest on-screen hit — that's the player bar.
+        if q in ("play", "pause", "next", "previous", "prev") and (
+            title == q or label == q
+        ):
+            fr = n.get("frame") or {}
+            y = float(fr.get("y") or 0)
+            h = float(fr.get("h") or 0)
+            if y > 700:
+                score += 40
+            elif y > 400:
+                score += 10
+            # Tiny 16–24px chrome buttons in a queue are worse than the bar
+            if 20 <= h <= 48 and y > 600:
+                score += 15
         return score
 
-    # Fast path: interactive-only compact tree
-    nodes = ax_snapshot(app, max_nodes=220, max_depth=9, interactive_only=True, include_el=True)
+    # Fast path: interactive-only compact tree (windows only — skip menubar noise)
+    nodes = ax_snapshot(
+        app, max_nodes=220, max_depth=9, interactive_only=True,
+        include_el=True, include_menubar=False,
+    )
     hits: list[tuple[int, dict]] = []
     for n in nodes:
         s = score_node(n)
@@ -348,9 +454,15 @@ def find(
             if s >= 100 and len(hits) >= 1:
                 # exact title/label — good enough, skip deep rescan
                 break
-    # Slow path only if nothing useful
-    if not hits or hits[0][0] < 60:
-        nodes = ax_snapshot(app, max_nodes=450, max_depth=12, interactive_only=False, include_el=True)
+    # Slow path only if nothing useful. Use the *best* score, not the
+    # first node in tree order — a weak desc-match listed before an
+    # exact button used to force a full menubar walk every time.
+    best = max((s for s, _ in hits), default=0)
+    if best < 60:
+        nodes = ax_snapshot(
+            app, max_nodes=450, max_depth=12, interactive_only=False,
+            include_el=True, include_menubar=True,
+        )
         hits = []
         for n in nodes:
             s = score_node(n)
@@ -369,7 +481,8 @@ def find(
     for score, n in ranked[:max_results]:
         item = {k: v for k, v in n.items() if k != "_el"}
         item["score"] = score
-        item["_el"] = n.get("_el")
+        if include_el:
+            item["_el"] = n.get("_el")
         out.append(item)
     return out
 

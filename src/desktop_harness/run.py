@@ -38,10 +38,19 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(run_doctor())
 
     if cmd == "skill":
-        # Prefer packaged data, then repo-root SKILL.md (editable install)
+        # Prefer the repo-root SKILL.md over the packaged data/SKILL.md
+        # copy. The two are meant to be identical (pyproject.toml
+        # force-includes root SKILL.md as data/SKILL.md at wheel-build
+        # time), but this repo is normally run as an editable install, so
+        # the packaged copy is a stale snapshot from whenever someone last
+        # built/committed it, not a live mirror — editing root SKILL.md
+        # alone silently did not change what this command emitted. Repo
+        # root first means the file a developer actually edits is always
+        # what ships; data/SKILL.md remains the fallback for a real
+        # installed distribution (built wheel, no repo tree alongside it).
         candidates = [
-            Path(__file__).resolve().parent / "data" / "SKILL.md",
             Path(__file__).resolve().parent.parent.parent / "SKILL.md",
+            Path(__file__).resolve().parent / "data" / "SKILL.md",
             Path.cwd() / "SKILL.md",
         ]
         for skill in candidates:
@@ -199,11 +208,49 @@ def _want_daemon() -> bool:
         return False
 
 
+def _auto_start_daemon() -> bool:
+    """Start the warm daemon if it's down.
+
+    Default ON: a stopped daemon is the #1 reason agents feel "stuck / slow"
+    (cold pyobjc import every call, plus selftest used to leave it stopped).
+    Opt out: DH_AUTO_DAEMON=0 or DH_NO_DAEMON=1.
+    """
+    if os.environ.get("DH_NO_DAEMON", "").lower() in ("1", "true", "yes"):
+        return False
+    if os.environ.get("DH_AUTO_DAEMON", "1").lower() in ("0", "false", "no"):
+        return False
+    from . import daemon as d
+    if d.is_running():
+        return True
+    log = Path.home() / "Library" / "Caches" / "desktop-harness" / "daemon.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "ab") as lf:
+        subprocess.Popen(
+            [sys.executable, "-m", "desktop_harness.run", "daemon", "serve"],
+            stdout=lf, stderr=lf, start_new_session=True,
+            env={**os.environ},
+        )
+    for _ in range(30):
+        time.sleep(0.08)
+        if d.is_running():
+            return True
+    return False
+
+
 def _run_source(source: str) -> None:
-    if _want_daemon():
+    if _want_daemon() or _auto_start_daemon():
         from . import daemon as d
+        # Games / reflex loops outlive the default 60s socket timeout.
+        # A long in-daemon script is one request; don't cut it off at 60s
+        # while the loop is still legally driving the Mac.
+        timeout = 60.0
         try:
-            resp = d.exec_via_daemon(source)
+            timeout = float(os.environ.get("DH_EXEC_TIMEOUT", "180"))
+        except ValueError:
+            timeout = 180.0
+        timeout = max(15.0, min(timeout, 600.0))
+        try:
+            resp = d.exec_via_daemon(source, timeout=timeout)
         except Exception as e:
             # fall back to local if daemon flaky
             print(f"# daemon unavailable ({e}); running in-process", file=sys.stderr)

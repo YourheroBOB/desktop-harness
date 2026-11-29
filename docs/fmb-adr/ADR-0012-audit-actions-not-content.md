@@ -24,4 +24,4 @@
 ## 後果
 
 - 新增 helper 時，「audit 記什麼」是設計審查項目之一；寧可少記也不可記內容。
-- 已知缺口（尚未成文決策，需 BOB 確認）：audit 目前無輪替與保留政策、`safety.audit()` 靜默吞掉例外（見 `docs/fmb-perf` TR-4／OBS-2 與 ROADMAP 第 7 項）。補輪替時必須維持「不記內容」的性質不變。
+- 已知缺口（尚未成文決策，需 維護者 確認）：audit 目前無輪替與保留政策、`safety.audit()` 靜默吞掉例外（見 `docs/fmb-perf` TR-4／OBS-2 與 ROADMAP 第 7 項）。補輪替時必須維持「不記內容」的性質不變。

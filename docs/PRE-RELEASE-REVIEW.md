@@ -88,7 +88,7 @@ sys.stdout.write((root / "SKILL.md").read_text())
 ### 5. Public docs still hard-code this machine’s private paths
 
 **Where:**
-- `install.md` — `~/Developer/grok/experiments/desktop-harness/grok-20260810` and absolute shim to that venv
+- `install.md` — a hardcoded per-machine developer checkout path and an absolute shim to that venv
 - `scripts/voice_hotkey_readme.md` — same tree
 - `VOICE.md` — example `cd` to private experiment path
 
@@ -286,7 +286,7 @@ No secrets/API keys in source. `XAI_API_KEY` only via env in voice scripts — g
 
 ### Docs / packaging
 
-- [ ] Rewrite `install.md` without `~/Developer/grok/experiments/...`
+- [ ] Rewrite `install.md` without hardcoded per-machine checkout paths
 - [ ] Align DESIGN.md / HOW_IT_WORKS.md version tables with shipped reality (daemon = v0.3; MCP/background = future)
 - [ ] README: explicit **limitations** (Electron, multi-monitor overlay, no background focus steal, no menu helper yet)
 - [ ] SECURITY.md: arbitrary `exec` blast radius; daemon risk; what `DH_SAFE` actually does

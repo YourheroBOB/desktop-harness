@@ -114,7 +114,7 @@ grep -n "typing anyway" src/desktop_harness/demo.py
 
 | ID | 嚴重度 | 標題 | 修法摘要 |
 |----|--------|------|------|
-| DOC-1 | P2 | README／RELEASE 指向 `xfreeze2/desktop-harness`，與本 repo `YourheroBOB/desktop-harness` 不一致 | 只回報不改（見 §7 D4），由 BOB 指定 canonical upstream 後統一 |
+| DOC-1 | P2 | README／RELEASE 指向 `xfreeze2/desktop-harness`，與本 repo `YourheroBOB/desktop-harness` 不一致 | 只回報不改（見 §7 D4），由 維護者 指定 canonical upstream 後統一 |
 | DOC-2 | P2 | 文件以 `PRE-RELEASE-REVIEW #N` 編號互相引用，編號一改全斷 | 改用穩定章節 ID／finding ID 互引，不引用編號 |
 | DOC-3 | P2 | `ROADMAP.md` 與 `ROADMAP-ZH-TW.md` 同一批 10 項但排序不同 | 兩份依同一編號排序，翻譯只換語言不換順序 |
 | DOC-4 | P2 | `voice_hotkey_readme.md` 鼓勵把 key 寫在命令行（進 shell history） | 改用環境變數或設定檔供 key，文件明言勿寫在命令列 |
@@ -175,7 +175,7 @@ grep -n "typing anyway" src/desktop_harness/demo.py
 1. **不連線任何網路正式服務**：語音驗證一律 mock 本地 WS server 或 `--dry-run`；金鑰一律 `FAKE_VALUE_FOR_TEST`。
 2. **不讀寫 repo 外路徑**（`tempfile`／`tmp_path` 沙箱除外）。
 3. **不改使用者目前正在跑的 daemon／滑鼠狀態**：GUI 相關測試用注入式 fake helpers。
-4. 只新增文件；所有修法為提案，由 BOB 決定是否開實作分支。
+4. 只新增文件；所有修法為提案，由 維護者 決定是否開實作分支。
 
 ---
 
@@ -184,6 +184,6 @@ grep -n "typing anyway" src/desktop_harness/demo.py
 - D1：`--dry-run` 採最保守語意——**永不執行真實 GUI**（唯讀工具也改走 dry-run 或明確 allowlist）。
 - D2：voice 自動續 turn 預設上限 8 次。
 - D3：pyobjc 相依下限暫記 `>=10.0`，實作當天以 venv 實際版本校準。
-- D4：repo URL 混亂（`xfreeze2` vs `YourheroBOB`）只回報不改，由 BOB 指定 canonical upstream。
+- D4：repo URL 混亂（`xfreeze2` vs `YourheroBOB`）只回報不改，由 維護者 指定 canonical upstream。
 - D5：SKILL.md 雙份真相暫以「根目錄為 source of truth」為預設，實作再確認。
 - D6：本審查不猜測未提供檔案的內容；核心模組問題一律引用 fmb-perf／PRE-RELEASE，不重複發明。
