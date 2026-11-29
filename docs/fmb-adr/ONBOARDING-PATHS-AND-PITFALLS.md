@@ -87,7 +87,7 @@ namespace() = helpers + agent_helpers
 8. **任意 exec 的爆炸半徑**：腳本可 `import subprocess` 繞過 `DH_*` 閘門——這是有意的彈性，文件不可宣稱 runtime 能擋危險意圖。（ADR-0003、ADR-0010）
 9. **測試紀律**：不連線正式服務（voice 用 mock／`--dry-run`）；不讀寫 repo 外路徑（用 `tmp_path`／tempfile 與 `DH_SOCKET`／`DH_TOKEN_PATH`／`DH_AUDIT_LOG`）；不停使用者正在跑的 daemon；假憑證一律 `FAKE_VALUE_FOR_TEST`。
 10. **presence 的驗證方式**：一張靜態截圖證明不了什麼。必須 demo 到「點擊切到別的 app 後空轉數秒」，並用多幀確認光環／橫幅還在——這個 bug 真的 shipped 過一次。（`docs/OBSERVE-LOOP.md`、`SKILL.md`）
-11. **文件漂移**：README／install／RELEASE 的 clone URL 指向 `xfreeze2`，與本 repo `YourheroBOB` 不一致（DOC-1，見 `docs/fmb-review/`，待 BOB 定 canonical upstream）；文件間若只寫 review 編號容易斷（DOC-2，見 `docs/fmb-review/`）——引用一律連同出處檔案，例如「PERC-3，見 `docs/fmb-perf/findings-perf.md`」，別只寫編號（本文各處括號寫法即為範例）。
+11. **文件漂移**：README／install／RELEASE 的 clone URL 指向 `xfreeze2`，與本 repo `YourheroBOB` 不一致（DOC-1，見 `docs/fmb-review/`，待 維護者 定 canonical upstream）；文件間若只寫 review 編號容易斷（DOC-2，見 `docs/fmb-review/`）——引用一律連同出處檔案，例如「PERC-3，見 `docs/fmb-perf/findings-perf.md`」，別只寫編號（本文各處括號寫法即為範例）。
 12. **SKILL.md 兩份真相**：根目錄與 `src/desktop_harness/data/SKILL.md`（wheel force-include）需一致；改技能內容記得兩處或依 PKG-4 的決策收斂（PKG-4，見 `docs/fmb-review/`）。
 13. **審查文件只提案不改碼**：`docs/fmb-perf/`、`docs/fmb-review/` 是報告，修法都要另開分支實作——讀的時候不要以為已經修了。
 

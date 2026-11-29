@@ -1,5 +1,11 @@
 # desktop-harness
 
+> **Fork note.** This repository is a fork of [`xfreeze2/desktop-harness`](https://github.com/xfreeze2/desktop-harness)
+> (the canonical upstream). The fork adds design-review documentation (`docs/fmb*`) and
+> property/contract tests (`tests/test_fmb_*.py`) only; it does not change `src/desktop_harness/*`
+> beyond removing the unwired `check_helper_allowed()` hook and normalising configuration
+> to environment variables (see `env.example`). Clone URLs below point to the original author.
+
 **Agent hands for your Mac.**  
 Built for **[Grok Build](https://grok.com)** — a first-class Mac control surface when the GUI is the task.
 

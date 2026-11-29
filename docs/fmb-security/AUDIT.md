@@ -148,7 +148,7 @@
           return
       check_app_allowed(front.get("name") or "", front.get("bundle_id") or "")
   ```
-  決策點：fail-closed 可能在 AX 偶發失敗時擋掉合法操作，需 BOB 決定是否接受此取捨（建議接受：寧可擋錯）。
+  決策點：fail-closed 可能在 AX 偶發失敗時擋掉合法操作，需 維護者 決定是否接受此取捨（建議接受：寧可擋錯）。
 
 ---
 

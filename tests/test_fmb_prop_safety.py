@@ -15,8 +15,6 @@ Invariants covered
   a remediation hint; ``DH_ALLOW_SENSITIVE`` override table.
 - ``allow_sensitive`` / ``safe_mode``: full env-value tables including the
   default-when-unset and the no-whitespace-stripping boundary.
-- ``check_helper_allowed``: exact-match blocklist; blocked only in safe mode
-  without override; arbitrary non-blocked names never raise; idempotent.
 - ``check_frontmost_allowed``: sensitive frontmost -> raise; benign / None /
   underlying ``frontmost_app()`` failure -> silent pass; override honored.
 - ``audit``: append-only JSONL; per-line JSON roundtrip; non-decreasing ts;
@@ -125,7 +123,6 @@ def fake_windows_frontmost(frontmost):
         elif hasattr(desktop_harness, "windows"):
             delattr(desktop_harness, "windows")
 
-
 # ---------------------------------------------------------------------------
 # _looks_sensitive — detection invariants
 # ---------------------------------------------------------------------------
@@ -184,13 +181,14 @@ class TestLooksSensitive(unittest.TestCase):
             for _ in range(50):
                 self.assertEqual(safety._looks_sensitive(name, ""), first)
 
-    def test_bundle_substrings_subset_of_name_substrings(self):
-        # Documented design invariant: anything gated via bundle id is also
-        # gated via display name (name channel is the wider net).
-        self.assertTrue(
-            set(safety._SENSITIVE_BUNDLE_SUBSTR) <= set(safety._SENSITIVE_NAME_SUBSTR),
-            msg="bundle-only substrings exist; name channel would miss them",
-        )
+    def test_sensitive_substrings_nonempty_and_lowercased(self):
+        # v0.6.5 upstream widened the bundle channel independently of the name
+        # channel; the invariant is: both channels non-empty, lowercase, and
+        # each channel catches its own entries (covered by the two tests above).
+        self.assertTrue(safety._SENSITIVE_NAME_SUBSTR)
+        self.assertTrue(safety._SENSITIVE_BUNDLE_SUBSTR)
+        for tok in list(safety._SENSITIVE_NAME_SUBSTR) + list(safety._SENSITIVE_BUNDLE_SUBSTR):
+            self.assertEqual(tok, tok.lower(), msg=repr(tok))
 
 
 # ---------------------------------------------------------------------------
@@ -292,58 +290,6 @@ class TestEnvFlags(unittest.TestCase):
                 self.assertEqual(safety.safe_mode(), expected, msg=repr(value))
 
 
-# ---------------------------------------------------------------------------
-# check_helper_allowed — blocklist invariants
-# ---------------------------------------------------------------------------
-
-class TestCheckHelperAllowed(unittest.TestCase):
-    BLOCKED = ("run_shell", "shell", "osascript_raw")
-    NOT_BLOCKED = ("click_text", "labels", "open_app", "screenshot", "type_text",
-                   "hotkey", "", "run_shel", "shells", "OSAScript_Raw")
-
-    def test_blocked_names_raise_in_safe_mode(self):
-        with dh_env():
-            for name in self.BLOCKED:
-                with self.assertRaises(PermissionError, msg=name):
-                    safety.check_helper_allowed(name)
-
-    def test_nonblocked_never_raise(self):
-        # Property: the blocklist is exact-match; nothing else is ever blocked,
-        # in any env configuration.
-        for env in ({}, {"DH_SAFE": "1"}, {"DH_SAFE": "0"}, {"DH_ALLOW_SENSITIVE": "1"}):
-            with dh_env(**env):
-                for name in self.NOT_BLOCKED:
-                    safety.check_helper_allowed(name)
-
-    def test_safe_mode_off_allows_blocked(self):
-        with dh_env(DH_SAFE="0"):
-            for name in self.BLOCKED:
-                safety.check_helper_allowed(name)
-
-    def test_allow_sensitive_allows_blocked(self):
-        with dh_env(DH_ALLOW_SENSITIVE="1"):
-            for name in self.BLOCKED:
-                safety.check_helper_allowed(name)
-
-    def test_idempotent(self):
-        # Idempotence: same name, same env -> same verdict on every call.
-        with dh_env():
-            for name in self.BLOCKED + self.NOT_BLOCKED:
-                first = None
-                try:
-                    safety.check_helper_allowed(name)
-                    first = "pass"
-                except PermissionError:
-                    first = "raise"
-                for _ in range(5):
-                    again = None
-                    try:
-                        safety.check_helper_allowed(name)
-                        again = "pass"
-                    except PermissionError:
-                        again = "raise"
-                    self.assertEqual(again, first, msg=name)
-
 
 # ---------------------------------------------------------------------------
 # check_frontmost_allowed — frontmost gate invariants (stubbed windows)
@@ -364,15 +310,19 @@ class TestCheckFrontmostAllowed(unittest.TestCase):
         with dh_env(), fake_windows_frontmost(front):
             safety.check_frontmost_allowed()
 
-    def test_none_frontmost_passes(self):
-        # Boundary: no frontmost app reported -> nothing to gate.
+    def test_none_frontmost_fails_closed(self):
+        # v0.6.5 fail-closed: when the frontmost app cannot be determined the
+        # gate refuses to act (寧可擋錯) instead of silently passing.
         with dh_env(), fake_windows_frontmost(None):
-            safety.check_frontmost_allowed()
+            with self.assertRaises(PermissionError):
+                safety.check_frontmost_allowed()
 
-    def test_frontmost_app_failure_passes_silently(self):
-        # Failure-safety: perception errors must never block or crash the gate.
+    def test_frontmost_app_failure_fails_closed(self):
+        # v0.6.5 fail-closed: perception errors are surfaced as a gate refusal
+        # (set DH_ALLOW_SENSITIVE=1 to override), never swallowed.
         with dh_env(), fake_windows_frontmost(_RAISE):
-            safety.check_frontmost_allowed()
+            with self.assertRaises(PermissionError):
+                safety.check_frontmost_allowed()
 
     def test_missing_name_keys_passes(self):
         # Boundary: dict present but empty identity fields -> pass.

@@ -92,15 +92,6 @@ def check_frontmost_allowed() -> None:
     check_app_allowed(front.get("name") or "", front.get("bundle_id") or "")
 
 
-def check_helper_allowed(name: str) -> None:
-    # No high-risk shell helpers ship today; keep hook for future.
-    blocked = frozenset({"run_shell", "shell", "osascript_raw"})
-    if name in blocked and safe_mode() and not allow_sensitive():
-        raise PermissionError(
-            f"helper {name!r} blocked in safe mode (DH_SAFE=1)."
-        )
-
-
 def audit(event: str, detail: dict[str, Any] | None = None) -> None:
     try:
         _AUDIT.parent.mkdir(parents=True, exist_ok=True)

@@ -31,7 +31,6 @@ def test_public_function_signatures_remain_stable():
     assert check_app_params["bundle_id"].default == ""
 
     assert list(inspect.signature(safety.check_frontmost_allowed).parameters) == []
-    assert list(inspect.signature(safety.check_helper_allowed).parameters) == ["name"]
 
     audit_params = inspect.signature(safety.audit).parameters
     assert list(audit_params) == ["event", "detail"]

@@ -294,21 +294,6 @@ class TestFileIoAndSafety:
         safety.check_app_allowed("1Password", "com.agilebits.onepassword")
         safety.check_app_allowed("Bitwarden", "")
 
-    def test_safety_check_helper_allowed_blocks_high_risk(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        """High-risk helper names must be blocked under DH_SAFE=1."""
-        monkeypatch.setenv("DH_SAFE", "1")
-        monkeypatch.delenv("DH_ALLOW_SENSITIVE", raising=False)
-
-        for blocked in ("run_shell", "shell", "osascript_raw"):
-            with pytest.raises(PermissionError) as exc:
-                safety.check_helper_allowed(blocked)
-            assert "blocked in safe mode" in str(exc.value)
-
-        # Non-blocked helper should pass.
-        safety.check_helper_allowed("click_text")
-
 
 @requires_pyobjc
 class TestVoiceToolsOfflineAndErrorPaths:

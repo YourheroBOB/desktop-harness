@@ -122,8 +122,9 @@ def test_safe_mode_on_variants(monkeypatch, value):
         ("1Password", "", True),
         ("1password", "", True),
         ("GoodNotes", "", False),
-        # bundle-only marker in the *name* slot is not a name-substring hit
-        ("com.agilebits.onepassword7", "", False),
+        # v0.6.5 widened the name channel to generic "password", so a
+        # bundle-style marker carrying "password" in the name slot also hits
+        ("com.agilebits.onepassword7", "", True),
         # ...but the same marker in the bundle slot is
         ("Some App", "com.1password.1password", True),
         ("", "com.bitwarden.desktop", True),
@@ -195,9 +196,11 @@ def test_check_app_allowed_override_env(monkeypatch):
 # check_frontmost_allowed
 # ---------------------------------------------------------------------------
 
-def test_frontmost_gate_allows_no_frontmost_app(install_fake_windows):
+def test_frontmost_gate_no_frontmost_app_fails_closed(install_fake_windows):
+    # v0.6.5 fail-closed: None frontmost -> refuse to act.
     install_fake_windows(lambda: None)
-    assert safety.check_frontmost_allowed() is None
+    with pytest.raises(PermissionError):
+        safety.check_frontmost_allowed()
 
 
 def test_frontmost_gate_allows_neutral_app(install_fake_windows):
@@ -224,17 +227,20 @@ def test_frontmost_gate_handles_none_valued_fields(install_fake_windows):
     assert safety.check_frontmost_allowed() is None
 
 
-def test_frontmost_gate_handles_empty_mapping(install_fake_windows):
+def test_frontmost_gate_empty_mapping_fails_closed(install_fake_windows):
+    # v0.6.5 fail-closed: an undeterminable frontmost app refuses to act.
     install_fake_windows(dict)
-    assert safety.check_frontmost_allowed() is None
+    with pytest.raises(PermissionError):
+        safety.check_frontmost_allowed()
 
 
-def test_frontmost_gate_ignores_lookup_failure(install_fake_windows):
+def test_frontmost_gate_lookup_failure_fails_closed(install_fake_windows):
     def boom():
         raise RuntimeError("AX/NSWorkspace unavailable")
 
     install_fake_windows(boom)
-    assert safety.check_frontmost_allowed() is None
+    with pytest.raises(PermissionError):
+        safety.check_frontmost_allowed()
 
 
 def test_frontmost_gate_override_env(install_fake_windows, monkeypatch):
@@ -255,31 +261,6 @@ def test_frontmost_gate_consults_frontmost_exactly_once(install_fake_windows):
     assert calls == ["called"]
 
 
-# ---------------------------------------------------------------------------
-# check_helper_allowed
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("helper", ["run_shell", "shell", "osascript_raw"])
-def test_blocked_helper_raises_in_safe_mode(helper):
-    with pytest.raises(PermissionError) as excinfo:
-        safety.check_helper_allowed(helper)
-    assert helper in str(excinfo.value)
-
-
-@pytest.mark.parametrize("helper", ["", "click_text", "type_text", "RUN_SHELL"])
-def test_non_blocked_helper_passes(helper):
-    # Names are matched case-sensitively; only the exact frozen set blocks.
-    assert safety.check_helper_allowed(helper) is None
-
-
-def test_blocked_helper_passes_when_safe_mode_off(monkeypatch):
-    monkeypatch.setenv("DH_SAFE", "0")
-    assert safety.check_helper_allowed("run_shell") is None
-
-
-def test_blocked_helper_passes_with_sensitive_override(monkeypatch):
-    monkeypatch.setenv("DH_ALLOW_SENSITIVE", "1")
-    assert safety.check_helper_allowed("run_shell") is None
 
 
 # ---------------------------------------------------------------------------
