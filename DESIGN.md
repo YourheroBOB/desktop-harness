@@ -34,6 +34,16 @@ Not an MCP server first:
 - Works from **any** agent/script that can run the CLI  
 - **MCP wrapper later** if we want tool-shaped RPCs; the core stays a thin local library  
 
+**SKILL.md has two on-disk copies that must stay identical:** repo-root
+`SKILL.md` (what you edit) and `src/desktop_harness/data/SKILL.md`
+(`pyproject.toml`'s `force-include`, the copy a built wheel ships). `desktop-harness
+skill` reads repo-root first so an editable-install edit takes effect
+immediately; the packaged copy is only the fallback for a real installed
+distribution with no repo tree alongside it. Editing only one has drifted
+silently more than once — when you change SKILL.md, copy it over
+`data/SKILL.md` too (or run the two-line diff/cp in the repo root) before
+committing.
+
 ---
 
 ## Architecture
@@ -53,10 +63,15 @@ Optional warm **daemon** for multi-step speed (token-authenticated local socket)
 
 ### Perception contract
 
-1. **`ax_snapshot`** — compact interactive nodes (`role`, `title`, `value`, `frame`, …)  
-2. **`find` / `click_text`** — match by label; prefer `AXPress`  
-3. **`screenshot`** — window-scoped when AX is empty  
-4. Coordinates only when no AX action exists  
+1. **`labels` / `find` / `click_text`** — default eyes; targeted, cheap, JSON-safe  
+2. **`ax_snapshot`** — full interactive dump for **debug only** (often far more tokens than a screenshot; cap `max_nodes`). **Menubar skipped by default** so node budget goes to windows; `include_menubar=True` when you need menus.  
+3. **`screenshot` + `window_frame`** — window-scoped when AX is empty or custom-drawn; map px → global via `win_to_global` / `click_in_window`  
+4. **`run_plan`** — multi-step actions in one process (efficiency without cutting ops)  
+5. **`grab_frame` + `find_color` / `scan_column` + `run_loop`** — when the next frame is the action. RAM pixels, held keys, instant tap. No app-specific policy in the package.  
+6. **`show_monitor` / `follow`** — live picture of the window being driven (any app). Optional **`open_stage`** = dedicated small Chrome for web only.  
+7. Coordinates only when no AX action exists  
+
+Note: `AXPress` works on a **background** app without focus steal — the AX path already delivers the “background control” roadmap item for pressable controls.
 
 ### Action contract
 
@@ -82,7 +97,9 @@ Optional warm **daemon** for multi-step speed (token-authenticated local socket)
 3. **Window before full display**  
 4. **Compact trees**  
 5. **Element action before coords**  
-6. **No vision loop by default**  
+6. **No vision loop by default** — `verify()` (screenshot + AX read) is
+   reserved for actions where failure is silent (media transport,
+   consent-gated steps), not a step after every routine click  
 7. **Consent** before outbound / destructive actions  
 
 ---
@@ -93,6 +110,7 @@ Optional warm **daemon** for multi-step speed (token-authenticated local socket)
 |---------|-------------|
 | **v0.1–0.3** | AX + mouse + daemon + safety + media helpers |
 | **v0.4** | selftest, install.sh, public docs, Grok-first positioning |
+| **v0.5** | Live **Agent view** monitor (any app) + optional Stage Chrome for web |
 | **later** | Background focus-free control, optional MCP, permission onboarding app |
 
 ---

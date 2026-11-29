@@ -6,10 +6,25 @@ from typing import Any
 
 import Quartz
 from AppKit import NSRunningApplication, NSWorkspace
+from CoreFoundation import CFRunLoopRunInMode, kCFRunLoopDefaultMode
+
+
+def _refresh_workspace() -> None:
+    """Deliver pending NSWorkspace notifications before reading its caches.
+
+    `runningApplications()` and `frontmostApplication()` are caches that only
+    update when the host process pumps a run loop. Neither the CLI nor the warm
+    daemon ever does, so both stay frozen at process start: apps launched later
+    are invisible (so `activate()` times out on every cold launch) and apps that
+    have quit linger indefinitely. A zero timeout drains what is already pending
+    without blocking.
+    """
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, True)
 
 
 def list_apps() -> list[dict[str, Any]]:
     """Running apps with a regular activation policy (skip agents/UI helpers)."""
+    _refresh_workspace()
     out = []
     for app in NSWorkspace.sharedWorkspace().runningApplications():
         # 0 = regular, 1 = accessory, 2 = prohibited
@@ -26,8 +41,29 @@ def list_apps() -> list[dict[str, Any]]:
     return out
 
 
+# CGWindowList is the expensive part of window_frame / screenshot / ring.
+# A single agent step can call it several times in a few milliseconds
+# against a desktop that has not moved. 80ms never hides a real window
+# change (activate/settle waits are longer) but collapses the repeats.
+_WIN_CACHE_TTL = 0.08
+_win_cache: tuple[float, bool, list[dict[str, Any]]] | None = None
+
+
+def _invalidate_window_cache() -> None:
+    global _win_cache
+    _win_cache = None
+
+
 def list_windows(on_screen_only: bool = True) -> list[dict[str, Any]]:
     """On-screen windows with bounds (global screen points)."""
+    global _win_cache
+    now = time.monotonic()
+    if (
+        _win_cache is not None
+        and _win_cache[1] is on_screen_only
+        and (now - _win_cache[0]) < _WIN_CACHE_TTL
+    ):
+        return list(_win_cache[2])
     opts = Quartz.kCGWindowListOptionOnScreenOnly if on_screen_only else 0
     raw = Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []
     out = []
@@ -50,10 +86,98 @@ def list_windows(on_screen_only: bool = True) -> list[dict[str, Any]]:
             "w": width,
             "h": height,
         })
-    return out
+    _win_cache = (time.monotonic(), on_screen_only, out)
+    return list(out)
+
+
+def window_frame(app: str | int | None = None) -> dict[str, Any]:
+    """Largest on-screen window for an app, in **global** screen points.
+
+    Prefer this when mapping screenshot pixels → clicks: window-local
+    ``(px, py)`` becomes global ``(frame["x"] + px, frame["y"] + py)``.
+    ``app=None`` → frontmost app. Raises if no matching window.
+    """
+    if app is None:
+        front = frontmost_app()
+        if not front:
+            raise RuntimeError("no frontmost app for window_frame")
+        name = front.get("name") or ""
+        pid = front.get("pid")
+    elif isinstance(app, int):
+        info = find_app(app)
+        name = (info or {}).get("name") or ""
+        pid = app
+    else:
+        name = str(app)
+        info = find_app(app)
+        pid = (info or {}).get("pid")
+
+    def _match(wins: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        q = (name or "").lower()
+        for w in wins:
+            owner = (w.get("app") or "").lower()
+            # Owner / pid only — never match because some *other* app's title
+            # mentions us (a Ghostty tab named "Notes" is not Notes.app).
+            if pid is not None and int(w.get("pid") or 0) == int(pid):
+                if float(w.get("w") or 0) >= 50 and float(w.get("h") or 0) >= 50:
+                    out.append(w)
+                continue
+            if q and (owner == q or q in owner):
+                if float(w.get("w") or 0) >= 50 and float(w.get("h") or 0) >= 50:
+                    out.append(w)
+        return out
+
+    wins = list_windows(on_screen_only=True)
+    matched = _match(wins)
+    # Frontmost but on another Space / "off-screen" to CGWindowList —
+    # still a real window we can capture and drive after activate.
+    if not matched:
+        matched = _match(list_windows(on_screen_only=False))
+    if not matched and app is None and wins:
+        front = frontmost_app() or {}
+        fname = (front.get("name") or "").lower()
+        fpid = front.get("pid")
+        matched = [
+            w for w in wins
+            if (fpid and int(w.get("pid") or 0) == int(fpid))
+            or (fname and fname in (w.get("app") or "").lower())
+        ]
+        if not matched:
+            matched = list(wins)
+    if not matched:
+        raise RuntimeError(
+            f"no on-screen window for app {app!r} "
+            f"(name={name!r} pid={pid!r}; {len(wins)} windows visible)"
+        )
+    # Largest by area — main content, not a tiny utility panel
+    best = max(matched, key=lambda w: float(w.get("w", 0)) * float(w.get("h", 0)))
+    return {
+        "id": best.get("id"),
+        "app": best.get("app"),
+        "pid": best.get("pid"),
+        "title": best.get("title"),
+        "x": float(best["x"]),
+        "y": float(best["y"]),
+        "w": float(best["w"]),
+        "h": float(best["h"]),
+    }
+
+
+def win_to_global(
+    x: float,
+    y: float,
+    app: str | int | None = None,
+    *,
+    frame: dict[str, Any] | None = None,
+) -> tuple[float, float]:
+    """Map window-local (screenshot) coords → global screen points."""
+    fr = frame if frame is not None else window_frame(app)
+    return float(fr["x"]) + float(x), float(fr["y"]) + float(y)
 
 
 def frontmost_app() -> dict[str, Any] | None:
+    _refresh_workspace()
     app = NSWorkspace.sharedWorkspace().frontmostApplication()
     if not app:
         return None
@@ -161,6 +285,7 @@ def activate(name_or_bundle: str, wait: float | None = None) -> dict[str, Any]:
     if app_info.get("active") and not cold:
         _safety.audit("activate_skip", {"name": name_or_bundle, "reason": "already_frontmost"})
         return app_info
+    _invalidate_window_cache()
     apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(
         app_info["bundle_id"]) if app_info["bundle_id"] else []
     if apps:
@@ -171,12 +296,15 @@ def activate(name_or_bundle: str, wait: float | None = None) -> dict[str, Any]:
             app_info["pid"])
         if app:
             app.activateWithOptions_(1 << 1)
-    if wait is None:
-        wait = 0.35 if cold else 0.12
-    if wait > 0:
-        time.sleep(wait)
-    # Confirm activation (other apps often steal focus from agent hosts)
-    deadline = time.time() + 1.2
+    # Confirm activation by polling the real signal (frontmost app switched)
+    # instead of blind-sleeping the whole budget first. activateWithOptions_
+    # is async and often lands in a few ms; a flat pre-sleep paid the full
+    # 120-350ms on every call regardless. Poll immediately, cap the total
+    # wait at the old budget so behavior on a slow/contested activation
+    # (another app stealing focus) is unchanged.
+    budget = (0.35 if cold else 0.12) if wait is None else wait
+    deadline = time.time() + max(budget, 1.2)
+    poll = 0.02
     while time.time() < deadline:
         cur = find_app(name_or_bundle)
         if cur and cur.get("active"):
@@ -184,7 +312,7 @@ def activate(name_or_bundle: str, wait: float | None = None) -> dict[str, Any]:
             return cur
         if apps:
             apps[0].activateWithOptions_(1 << 1)
-        time.sleep(0.08)
+        time.sleep(poll)
     _safety.audit("activate", {"name": name_or_bundle, "cold": cold, "warn": "focus_uncertain"})
     return find_app(name_or_bundle) or app_info
 
